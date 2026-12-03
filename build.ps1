@@ -27,6 +27,10 @@ Get-Engine
 python -m pip install -r requirements.txt pyinstaller
 if ($LASTEXITCODE) { throw "pip failed" }
 $version = (python -c "import humantyper; print(humantyper.__version__)").Trim()
+# The spec bundles the comtypes.gen modules that exist at build time; on a fresh machine (CI) they don't yet,
+# and a frozen exe cannot generate them -> UI Automation locating would be missing. Generate them first.
+python -c "import comtypes.client; comtypes.client.GetModule('UIAutomationCore.dll'); from comtypes.gen import UIAutomationClient"
+if ($LASTEXITCODE) { throw "comtypes UIAutomation generation failed" }
 
 # Work/dist dirs outside the repo: OneDrive reparse points can make PyInstaller fail to clean folders in place.
 $work = Join-Path $env:TEMP "HumanTyper-pyi-build"
