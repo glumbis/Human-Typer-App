@@ -24,7 +24,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-14        # Apple Silicon
+            runner: macos-15        # Apple Silicon (macos-14 is retired)
           - arch: x86_64
             runner: macos-15-intel  # Intel (macos-13 is retired; retired labels fail fast)
     runs-on: ${{ matrix.runner }}
