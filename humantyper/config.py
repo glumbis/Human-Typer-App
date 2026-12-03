@@ -12,6 +12,8 @@ DEFAULTS = {
     "overlay": True,           # always-on-top mini stats window
     "animation": True,         # animated ASCII galaxy / banner / face
     "keyboard_guard": False,   # block keys while typing, erase what was typed while paused
+    "review_mode": "hands-free",   # F10: "hands-free" (no window, F10 again applies) | "window"
+    "type_source": "paste box",    # what F8 / START types: "paste box" | "clipboard"
     "overlay_x": None,
     "overlay_y": None,
     "last_text": "",

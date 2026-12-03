@@ -30,9 +30,18 @@ HK_REVIEW = macutil.review_hotkey_label()          # "F10" / "fn+F10"
 READY = f"READY — click into any app and press {HK_START}"
 MODES = {"RANDOM": "random", "END": "end"}
 LOCATE = ("auto", "clipboard", "count")
+REVIEW_MODES = ("hands-free", "window")    # F10 REVIEW: no window at all, or the REVIEW window
+TYPE_SOURCES = ("paste box", "clipboard")  # what F8 / START types
+MENU_ROWS = 12
 BAR_W = 30
 STREAM_W = 26
 LOG_N = 6
+
+
+def _clip(s, n=28):
+    """Short one-line quote of an edit for the LOG."""
+    s = s.replace("\n", "⏎")
+    return '"' + (s if len(s) <= n else s[:n - 1] + "…") + '"'
 
 
 class HumanTyperApp(ctk.CTk):
@@ -41,8 +50,8 @@ class HumanTyperApp(ctk.CTk):
         super().__init__()
         T.init_fonts(self)
         self.title("HUMAN TYPER")
-        self.geometry("800x724")
-        self.minsize(760, 684)
+        self.geometry("800x772")
+        self.minsize(760, 732)
         self.configure(fg_color=T.BG)
         self._set_icon()
 
@@ -90,6 +99,8 @@ class HumanTyperApp(ctk.CTk):
         self._review_cancel = False
         self._review_orig = ""
         self._review_win = None
+        self._review_note = ""      # short REVIEW line for the overlay (hands-free mode)
+        self._note_until = 0.0      # ... shown until then once REVIEW is idle again
         self._edit_job = None       # armed edits: {"original", "edits"} -> next START / F8 applies them
         self._run_mode = "type"     # "type" (paste box) | "edit" (REVIEW edits)
 
@@ -137,7 +148,7 @@ class HumanTyperApp(ctk.CTk):
             # macOS draws the fonts 1.25x larger (T.MAC_SIZE_FACTOR), so the window grows with them;
             # at 800x700 the command menu ran into the face column there. Identity on Windows.
             k = T.size_factor()
-            fit_to_workarea(self, int(800 * k), int(724 * k), int(760 * k), int(584 * k),
+            fit_to_workarea(self, int(800 * k), int(772 * k), int(760 * k), int(632 * k),
                             ctk.ScalingTracker.get_window_scaling(self))
         except Exception:
             pass
@@ -334,7 +345,7 @@ class HumanTyperApp(ctk.CTk):
         # command menu: ghost widgets on the galaxy ------------------------
         self._row_h = 24
         self._menu_top = f9.metrics("linespace") + 12
-        self.rowconfigure(2, minsize=8 + self._menu_top + 10 * self._row_h + 10)
+        self.rowconfigure(2, minsize=8 + self._menu_top + MENU_ROWS * self._row_h + 10)
         self.menu_box = GBox(cv, "COMMAND MENU", f9)
         self._menu_items = []          # (ghost, col_x, row)
         lab_w = f10.measure("M") * 22
@@ -383,6 +394,18 @@ class HumanTyperApp(ctk.CTk):
         self.anim_btn = GToggle(cv, ["on", "off"], "on" if self.cfg.get("animation", True) else "off",
                                 command=lambda v: self._set_animation(v == "on"))
         self._menu_row(add, 9, "11) ANIMATION", self.anim_btn, lab_w)
+
+        # 12) F10 REVIEW: HANDS-FREE = no window (F10 reads + improves, F10 again applies, F9 discards)
+        rm = self.cfg.get("review_mode", "hands-free")
+        self.review_mode_btn = GToggle(cv, REVIEW_MODES, rm if rm in REVIEW_MODES else "hands-free",
+                                       command=lambda v: self._save_cfg())
+        self._menu_row(add, 10, f"12) {HK_REVIEW} REVIEW", self.review_mode_btn, lab_w)
+
+        # 13) F8 TYPES: the paste box, or whatever is on the clipboard right now
+        src = self.cfg.get("type_source", "paste box")
+        self.source_btn = GToggle(cv, TYPE_SOURCES, src if src in TYPE_SOURCES else "paste box",
+                                  command=lambda v: self._source_changed(v))
+        self._menu_row(add, 11, f"13) {HK_START} TYPES", self.source_btn, lab_w)
 
         # right column: face + log drawn straight on the galaxy ------------
         f6, f8 = T.font(6), T.font(8)
@@ -612,13 +635,58 @@ class HumanTyperApp(ctk.CTk):
             return False
         return True
 
+    def _hands_free(self):
+        """12) F10 REVIEW = HANDS-FREE: no REVIEW window. F10 reads + improves the field, the edits
+        are armed by themselves, F10 again applies them and F9 discards them."""
+        btn = getattr(self, "review_mode_btn", None)
+        return btn is None or btn.get() == "hands-free"
+
     def _review_hotkey(self):
-        """F10 pressed in the target app: read the focused field (once F10 is released)."""
+        """F10 pressed in the target app: read the focused field (once F10 is released). Hands-free:
+        with edits armed F10 applies them, while the AI is working F10 cancels it."""
+        if self._hands_free() and self.st == "idle":
+            if self._edit_job and self._review is None:
+                self._log(f"REVIEW: {HK_REVIEW} — applying the edits", "dim")
+                self._hotkey_start()
+                return
+            if self._review == "improve":
+                self._review_cancel_ai()
+                self._review_token += 1
+                self._log(f"REVIEW: cancelled ({HK_REVIEW})", "warn")
+                self._review_reset("REVIEW cancelled", T.WARN)
+                self._ov_note("cancelled", "CANCEL")
+                return
         if not self._review_ready():
             return
         self._review_begin()
+        self._review_note = "reading the field..."
         self._set_status("REVIEW — reading the field...", T.WARN)
         self._review_id = self.after(250, self._review_grab)
+
+    def _ov_note(self, note, state=None, secs=5.0):
+        """Show a short REVIEW line (and optionally a state word) on the overlay for a few seconds."""
+        self._review_note = note
+        self._note_until = time.time() + secs
+        if state and self.overlay is not None:
+            self.overlay.flash(state, secs)
+        self._ov_dirty = True
+
+    def _overlay_note(self):
+        """The overlay's bottom line while REVIEW is busy / edits are armed / F8 types the clipboard."""
+        if self.st != "idle":
+            return None
+        if self._edit_job:
+            n = len(self._edit_job["edits"])
+            if self._hands_free():
+                return f"{n} EDIT{'S' if n != 1 else ''}: {HK_REVIEW} APPLY · {HK_PAUSE} DISCARD"
+            return f"{n} EDIT{'S' if n != 1 else ''}: {HK_START} APPLY · {HK_PAUSE} DISCARD"
+        if self._review in ("countdown", "grab", "improve"):
+            return self._review_note or None
+        if self._review_note and time.time() < self._note_until:
+            return self._review_note
+        if self._clip_source() and not self._ov_result:
+            return f"{HK_START} TYPES THE CLIPBOARD"
+        return None
 
     def _review_button(self):
         """[ REVIEW FIELD ] in the main window / AI window: 3 s to click into the field, then read it."""
@@ -644,6 +712,7 @@ class HumanTyperApp(ctk.CTk):
             self._review = "grab"
             self._review_grab()
             return
+        self._review_note = f"T-{n}: click into your text"
         self._set_status(f"REVIEW — T-{n}... click into the text you want reviewed", T.WARN)
         self._ov_dirty = True
         self._review_id = self.after(1000, lambda: self._review_countdown(n - 1))
@@ -670,6 +739,7 @@ class HumanTyperApp(ctk.CTk):
             self.stop_btn.set_enabled(False)
         if self._own_window_front():
             self._review_reset(f"REVIEW — click into your text field first (or press {HK_REVIEW} there)", T.WARN)
+            self._ov_note("click into your text field first", "ERROR")
             return
         if self.backend is None:
             try:
@@ -694,6 +764,8 @@ class HumanTyperApp(ctk.CTk):
         if not g.ok:
             self._log(f"REVIEW: {g.error}", "warn")
             self._review_reset("REVIEW — " + g.error, T.WARN)
+            if self._hands_free():
+                self._ov_note(g.error if len(g.error) <= 40 else g.error[:39] + "…", "ERROR", 8.0)
             return
         self._log(f"REVIEW: read {len(g.text)} chars from the field ({g.method})", "ok")
         self._review_orig = g.text
@@ -738,6 +810,7 @@ class HumanTyperApp(ctk.CTk):
         self._review_cancel = False
         self._review_token += 1
         tok, text = self._review_token, self._review_orig
+        self._review_note = "AI starting..." + (f" ({HK_REVIEW} cancels)" if self._hands_free() else "")
         self._set_status("REVIEW — starting the AI...", T.LAVENDER)
         self._log(f"REVIEW: improving ({style}) with {name or 'the local model'}", "dim")
         q = self.events
@@ -760,6 +833,7 @@ class HumanTyperApp(ctk.CTk):
         if tok != self._review_token or self._review != "improve" or k >= n:
             return
         msg = f"improving paragraph {k + 1}/{n}..."
+        self._review_note = f"AI: paragraph {k + 1}/{n}" + (f" ({HK_REVIEW} cancels)" if self._hands_free() else "")
         self._set_status("REVIEW — " + msg, T.LAVENDER)
         self._log("REVIEW: " + msg, "dim")
         if self._review_win is not None:
@@ -784,13 +858,35 @@ class HumanTyperApp(ctk.CTk):
                    "then APPLY IN FIELD.")
             if kept:
                 msg += f" ({kept} paragraph{'s' if kept != 1 else ''} kept as you wrote {'them' if kept != 1 else 'it'}.)"
+        if self._hands_free() and (self._review_win is None or self._review_win._closed):
+            self._review_hands_free_done(out, n, msg, style)
+            return
         self._review = "window"
         self._log(f"REVIEW: {n} edit{'s' if n != 1 else ''} suggested ({style})", "ok")
         self._set_status(f"REVIEW — {n} edit{'s' if n != 1 else ''} suggested, see the REVIEW window", T.LAVENDER)
         self._open_review_win(out, style, msg)
 
+    def _review_hands_free_done(self, improved, n, msg, style):
+        """Hands-free: no window. Arm the edits right away; F10 (or F8) in the field applies them."""
+        if not n:
+            self._log("REVIEW: " + msg, "dim")
+            self._review_reset("REVIEW — " + msg, T.WARN)
+            self._ov_note("no changes suggested", "NO EDITS")
+            return
+        self._log(f"REVIEW: {n} edit{'s' if n != 1 else ''} suggested ({style})", "ok")
+        from .locator import normalize
+        err = self._arm_edits(normalize(improved), hands_free=True)
+        if err:
+            self._review_reset("REVIEW — " + err, T.WARN)
+            self._ov_note(err[:40], "NO EDITS")
+
     def _review_fail(self, msg):
         self._log("REVIEW: " + msg, "err")
+        if self._hands_free() and (self._review_win is None or self._review_win._closed):
+            self._review_reset("REVIEW — " + msg, T.ERR)
+            short = msg if len(msg) <= 40 else msg[:39] + "…"
+            self._ov_note(short, "ERROR", 8.0)
+            return
         w = self._review_win
         if w is not None and not w._closed:
             self._review = "window"
@@ -823,7 +919,12 @@ class HumanTyperApp(ctk.CTk):
         if self._review == "improve":
             return "The AI is still working."
         from .locator import normalize
-        edits = review.compute_edits(self._review_orig, normalize(text))
+        return self._arm_edits(normalize(text))
+
+    def _arm_edits(self, text, hands_free=False):
+        """Arm the edits that turn the grabbed text into `text`; the next START / F8 (hands-free:
+        also F10) applies them. -> error text or None."""
+        edits = review.compute_edits(self._review_orig, text)
         if not edits:
             return "Nothing to change — the improved text is the same as yours."
         self._edit_job = {"original": self._review_orig, "edits": edits}
@@ -831,11 +932,23 @@ class HumanTyperApp(ctk.CTk):
         self._review = None
         n = len(edits)
         self.stop_btn.set_enabled(True)
-        self._log(f"REVIEW: {n} edit{'s' if n != 1 else ''} ready — click into the field, press {HK_START}", "hi")
+        for s, e, r in edits[:12]:            # what will change, so it can be checked in the LOG
+            self._log(f"  {_clip(self._review_orig[s:e])} -> {_clip(r)}", "rev")
+        if n > 12:
+            self._log(f"  ... and {n - 12} more", "rev")
+        if hands_free:
+            self._log(f"REVIEW: {n} edit{'s' if n != 1 else ''} ready — {HK_REVIEW} in the field applies them, "
+                      f"{HK_PAUSE} discards them", "hi")
+        else:
+            self._log(f"REVIEW: {n} edit{'s' if n != 1 else ''} ready — click into the field, press {HK_START}", "hi")
         if any("\n" in self._review_orig[s:e] or "\n" in r for s, e, r in edits):
             self._log("REVIEW: some edits retype line breaks with Enter — careful in chat apps, "
                       "where Enter sends the message", "warn")
-        self._set_status(f"EDITS READY ({n}) — click into the field and press {HK_START} (or START)", T.LAVENDER)
+        if hands_free:
+            self._set_status(f"EDITS READY ({n}) — press {HK_REVIEW} in the field to apply, {HK_PAUSE} to discard",
+                             T.LAVENDER)
+        else:
+            self._set_status(f"EDITS READY ({n}) — click into the field and press {HK_START} (or START)", T.LAVENDER)
         if self.overlay is not None:
             self.overlay.flash("EDITS", 3.0)
         self._ov_dirty = True
@@ -845,16 +958,19 @@ class HumanTyperApp(ctk.CTk):
         """REVIEW window CANCEL / closed: drop the proposal (and stop the AI if it is working)."""
         self._review_win = None
         if self._review == "improve":
-            self._review_cancel = True
-            try:
-                from .ai import engine as ai_eng
-                ai_eng.get_engine().cancel()
-            except Exception:
-                pass
+            self._review_cancel_ai()
         self._review_token += 1
         self._review = None
         if self.st == "idle" and not self._edit_job:
             self._set_status(READY)
+
+    def _review_cancel_ai(self):
+        self._review_cancel = True
+        try:
+            from .ai import engine as ai_eng
+            ai_eng.get_engine().cancel()
+        except Exception:
+            pass
 
     def _close_review_win(self):
         w, self._review_win = self._review_win, None
@@ -1017,7 +1133,8 @@ class HumanTyperApp(ctk.CTk):
             state=self._overlay_state(), pct=self._pct, wpm=stt.wpm(), elapsed=stt.elapsed(),
             eta=stt.eta() if active else None, typed=stt.total if self._ov_result == "DONE" else stt.net_chars(), total=stt.total,
             typos=stt.typos, revs=stt.revisions_text(), active=active, typing=self.st == "typing",
-            paused=bool(self.engine and self.engine.paused), hotkeys=self.hotkeys.ok))
+            paused=bool(self.engine and self.engine.paused), hotkeys=self.hotkeys.ok,
+            note=self._overlay_note()))
 
     # ---- art ----------------------------------------------------------
     def _draw_banner(self):
@@ -1264,6 +1381,8 @@ class HumanTyperApp(ctk.CTk):
     def _start_button(self):
         if self.st != "idle" or self._review_blocks_start():
             return
+        if not self._load_clipboard_source():
+            return
         if not self._text().strip() and not self._edit_job:
             self._set_status("NO INPUT — paste some text first", T.WARN)
             return
@@ -1285,6 +1404,8 @@ class HumanTyperApp(ctk.CTk):
         """Arm and start typing after `delay` ms (None: the caller schedules it). False if no text."""
         if self._review_blocks_start():
             return False
+        if not self._load_clipboard_source():
+            return False
         if not self._text().strip() and not self._edit_job:
             self._set_status("NO INPUT — paste some text first", T.WARN)
             if self.overlay:
@@ -1295,6 +1416,42 @@ class HumanTyperApp(ctk.CTk):
         self._set_status(f"ARMED — releasing {HK_START}...", T.WARN)
         if delay is not None:
             self._after_id = self.after(delay, self._begin_typing)   # let F8 be released
+        return True
+
+    # ---- 13) F8 TYPES: paste box / clipboard ---------------------------
+    def _clip_source(self):
+        btn = getattr(self, "source_btn", None)
+        return btn is not None and btn.get() == "clipboard"
+
+    def _source_changed(self, v):
+        self._save_cfg()
+        self._ov_dirty = True
+        if v == "clipboard":
+            self._log(f"{HK_START} now types what is on the clipboard: copy text anywhere, click into the "
+                      f"field, press {HK_START}", "hi")
+        else:
+            self._log(f"{HK_START} types the paste box again", "dim")
+
+    def _load_clipboard_source(self):
+        """13) F8 TYPES = CLIPBOARD: the clipboard text replaces the paste box right before typing
+        starts (armed REVIEW edits win). False (status + overlay say why) without clipboard text."""
+        if self._edit_job or not self._clip_source():
+            return True
+        try:
+            text = self.clipboard_get()
+        except (tk.TclError, Exception):
+            text = ""
+        text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+        if not text.strip():
+            self._set_status("CLIPBOARD EMPTY — copy some text first", T.WARN)
+            if self.overlay is not None:
+                self.overlay.flash("NO CLIP")
+                self._ov_dirty = True
+            return False
+        if text != self._text():
+            self.textbox.delete("1.0", "end")
+            self.textbox.insert("1.0", text)
+        self._log(f"CLIPBOARD: typing {len(text)} chars", "dim")
         return True
 
     def _enter_active(self, state):
@@ -1311,6 +1468,7 @@ class HumanTyperApp(ctk.CTk):
         self._log_lines = []
         self._render_log()
         self._ov_result = ""
+        self._note_until = 0.0          # an old REVIEW note must not come back after the run
         self._ov_dirty = True
         self._begin_stats()
         self._log("TRAINING STARTED", "hi")
@@ -1499,7 +1657,11 @@ class HumanTyperApp(ctk.CTk):
                 else:
                     self._stop()
             elif val == "f9":
-                self._toggle_pause()
+                if self.st == "idle" and self._edit_job and self._review is None:
+                    self._disarm_edits(f"REVIEW: edits discarded ({HK_PAUSE})")
+                    self._ov_note("edits discarded", "DISCARD", 3.0)
+                else:
+                    self._toggle_pause()
             elif val == "f10":
                 self._review_hotkey()
         elif kind.startswith("review_"):
@@ -1562,6 +1724,8 @@ class HumanTyperApp(ctk.CTk):
                 "overlay": self.overlay_btn.get() == "yes",
                 "animation": self.anim_btn.get() == "on",
                 "keyboard_guard": self.guard_btn.get() == "yes",
+                "review_mode": self.review_mode_btn.get(),
+                "type_source": self.source_btn.get(),
                 "last_text": self._text(),
             }
             if self.overlay is not None:

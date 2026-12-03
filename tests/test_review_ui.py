@@ -116,6 +116,7 @@ def test_app_review_flow_end_to_end(appw, monkeypatch):
     monkeypatch.setattr(app, "TypingEngine", FastEngine)
 
     w.locate_btn.set("clipboard")
+    w.review_mode_btn.set("window")
     w._handle("hotkey", "f10")
     assert _pump(w, lambda: w._review_win is not None), w._status_text
     assert fb.clipboard == "clip" and fb.text == original           # read only, clipboard back
@@ -134,6 +135,100 @@ def test_app_review_flow_end_to_end(appw, monkeypatch):
     assert w._status_text.startswith("DONE")
     assert any("applied 2 of 2 edits" in t for _s, t, _g in w._log_lines)
     assert w._edit_job is None and w._run_mode == "type"
+    w.review_mode_btn.set("hands-free")
+
+
+def _fast_review_setup(app, w, monkeypatch, original, improved):
+    fb = FakeBackend(original, clipboard_initial="clip")
+    fb.cursor = 4
+    w.backend = fb
+    ai = FakeAi(improved)
+    import humantyper.ai.engine as ai_eng
+    import humantyper.ai.settings as ai_settings
+    monkeypatch.setattr(ai_eng, "get_engine", lambda: ai)
+    monkeypatch.setattr(ai_settings, "save", lambda cfg: None)
+    monkeypatch.setattr(app.review, "resolve_model", lambda cfg, models=None: ("/m/x.gguf", "X"))
+    monkeypatch.setattr(w, "_own_window_front", lambda: False)
+
+    class FastEngine(TypingEngine):
+        def __init__(self, *a, **k):
+            k["sleep"] = lambda s: None
+            super().__init__(*a, **k)
+    monkeypatch.setattr(app, "TypingEngine", FastEngine)
+    w.locate_btn.set("clipboard")
+    return fb, ai
+
+
+def test_app_review_hands_free_only_f10(appw, monkeypatch):
+    """HANDS-FREE (default): F10 reads + improves with no window, the edits arm themselves,
+    a second F10 in the field applies them. The app never needs to be opened."""
+    app, w = appw
+    assert w.review_mode_btn.get() == "hands-free"
+    original = "Teh cat sat on teh mat. It was a nice day for it."
+    improved = "The cat sat on the mat. It was a nice day for it."
+    fb, ai = _fast_review_setup(app, w, monkeypatch, original, improved)
+    w._handle("hotkey", "f10")
+    assert _pump(w, lambda: w._edit_job is not None), w._status_text
+    assert w._review_win is None and w._review is None                  # no window opened
+    assert fb.clipboard == "clip" and fb.text == original               # nothing typed yet
+    assert "EDITS READY (2)" in w._status_text and "F10" in w._status_text.replace("fn+", "")
+    assert w._overlay_state() == "EDITS" and "APPLY" in w._overlay_note()
+    assert any('"Teh' in t and "->" in t for _s, t, _g in w._log_lines)   # the edits are listed in LOG
+    fb.cursor = 10
+    w._handle("hotkey", "f10")                                          # F10 again: apply
+    assert _pump(w, lambda: w.st == "idle" and w.engine is None and w._edit_job is None, 20), w._status_text
+    assert fb.text == improved and fb.errors == []
+    assert any("applied 2 of 2 edits" in t for _s, t, _g in w._log_lines)
+
+
+def test_app_review_hands_free_f9_discards_f10_cancels(appw, monkeypatch):
+    app, w = appw
+    original = "Teh cat sat on teh mat."
+    fb, ai = _fast_review_setup(app, w, monkeypatch, original, "The cat sat on the mat.")
+    w._handle("hotkey", "f10")
+    assert _pump(w, lambda: w._edit_job is not None), w._status_text
+    w._handle("hotkey", "f9")                                           # F9 while idle: discard
+    assert w._edit_job is None and w.st == "idle" and fb.text == original
+    assert w._overlay_note() == "edits discarded"
+    # F10 while the AI is working cancels it
+    w._review = "improve"
+    w._handle("hotkey", "f10")
+    assert w._review is None and ai.cancelled and "cancelled" in w._status_text
+    # nothing to improve: no edits armed, the overlay says so
+    fb2, _ai2 = _fast_review_setup(app, w, monkeypatch, original, original)
+    w._handle("hotkey", "f10")
+    assert _pump(w, lambda: w._review is None and "No changes" in w._status_text), w._status_text
+    assert w._edit_job is None and w._review_win is None
+
+
+def test_f8_types_the_clipboard(appw, monkeypatch):
+    """13) F8 TYPES = CLIPBOARD: the clipboard text replaces the paste box and is typed."""
+    app, w = appw
+
+    class FastEngine(TypingEngine):
+        def __init__(self, *a, **k):
+            k["sleep"] = lambda s: None
+            super().__init__(*a, **k)
+    monkeypatch.setattr(app, "TypingEngine", FastEngine)
+    fb = FakeBackend("")
+    w.backend = fb
+    w.textbox.delete("1.0", "end")
+    w.textbox.insert("1.0", "paste box text")
+    w.source_btn.set("clipboard")
+    w._note_until, w._ov_result = 0.0, ""             # earlier REVIEW notes / DONE counters expired
+    try:
+        assert w._overlay_note() == "F8 TYPES THE CLIPBOARD".replace("F8", app.HK_START)
+        clip = {"v": ""}
+        monkeypatch.setattr(w, "clipboard_get", lambda: clip["v"])
+        assert w._hotkey_start(delay=None) is False                    # empty clipboard: refused
+        assert "CLIPBOARD EMPTY" in w._status_text and w.st == "idle"
+        clip["v"] = "Hi [ther][there]\r\nok"
+        w._handle("hotkey", "f8")
+        assert _pump(w, lambda: w.st == "idle" and w.engine is None and fb.text, 20), w._status_text
+        assert fb.text == "Hi there\nok" and fb.errors == []
+        assert w._text() == "Hi [ther][there]\nok"                       # the paste box shows what was typed
+    finally:
+        w.source_btn.set("paste box")
 
 
 def test_app_review_refusals(appw, monkeypatch):

@@ -102,7 +102,11 @@ Requires Python 3.10+ and [Inno Setup 6](https://jrsoftware.org/isdl.php) (for t
 .\build.ps1
 ```
 
-This installs the requirements plus PyInstaller, builds `dist\HumanTyper.exe` (portable, onefile) and
+Releases don't need a local build: publishing a GitHub release runs `.github/workflows/windows.yml`, which runs
+the tests and `build.ps1` on a Windows runner, self-tests the exe and attaches both files to the release (manually:
+`gh workflow run windows.yml -f tag=vX.Y.Z`).
+
+`build.ps1` installs the requirements plus PyInstaller, builds `dist\HumanTyper.exe` (portable, onefile) and
 `dist\HumanTyper\` (onedir, the installer payload), and compiles `dist\HumanTyper-Setup-<version>.exe`. The version
 comes from `humantyper/__init__.py`. To sanity-check a build without opening the GUI or typing anything:
 `dist\HumanTyper.exe --selftest report.txt` (writes a report and exits 0 on success).
@@ -124,9 +128,9 @@ This fetches the pinned llama.cpp engine for your CPU, builds `dist/HumanTyper.a
 
 | Key | Action |
 |-----|--------|
-| F8  | Start typing (when idle) / stop (while typing) |
-| F9  | Pause / resume |
-| F10 | Review the text in the field you are writing in (see *Review field*) |
+| F8  | Start typing (when idle) / stop (while typing). With **13) F8 TYPES: CLIPBOARD** it types the clipboard |
+| F9  | Pause / resume. With review edits waiting: discard them |
+| F10 | Review the text in the field you are writing in (see *Review field*); press again to apply the edits |
 
 F8 and F9 are swallowed system-wide while the app runs, so the target app never receives them. Esc is deliberately
 not used. (On Mac use fn+F8 / fn+F9 on laptop keyboards.) The GUI also has Start (3-second countdown so you can click into the target), Pause/Resume and Stop buttons.
@@ -137,7 +141,8 @@ Starting with F8 waits ~0.25 s so the key is released first.
 A small always-on-top window (draggable by its title strip, remembers its position) shows state, progress, live
 WPM, elapsed/ETA, typed chars, typos fixed and revisions, with START / PAUSE / STOP buttons, `[⌂]` (bring the main
 window to front) and `[x]` (hide). It never takes keyboard focus, so its START begins after ~0.3 s with no
-countdown. Turn it off or on with command `8) OVERLAY` in the main window (saved in settings).
+countdown. Turn it off or on with command `9) OVERLAY` in the main window (saved in settings). While a hands-free
+review runs, or edits are waiting, its bottom line shows that instead of the counters.
 
 ### Keyboard guard
 
@@ -157,7 +162,17 @@ The main window's RESUME button counts down 3 s so you can click back into the f
 
 ### Review field (F10)
 
-Write the text yourself, then let the local AI polish it in place:
+Write the text yourself, then let the local AI polish it in place. Setting **12) F10 REVIEW** picks how:
+
+**HANDS-FREE** (default): you never have to open Human Typer.
+
+1. In the field, press **F10** (fn+F10 on Mac). The field is read and the AI improves it; the stats overlay shows
+   the progress (`AI: paragraph 2/4`). Press **F10** again while it works to cancel.
+2. When it is done the edits are armed by themselves: the overlay says `3 EDITS: F10 APPLY · F9 DISCARD` (the LOG
+   lists each change as `"old" -> "new"`).
+3. Make sure the caret is still in that field and press **F10** (or F8) to apply them, or **F9** to throw them away.
+
+**WINDOW**: review and edit the AI's proposal first.
 
 1. In the field, press **F10** (fn+F10 on Mac), or click **[ F10 REVIEW FIELD ]** (main window or AI window,
    IMPROVE mode) and click into the field during the countdown.
@@ -169,6 +184,13 @@ Write the text yourself, then let the local AI polish it in place:
 4. Click into the field and press **F8** (or START). The typer goes to each change, backspaces the old words and
    types the new ones with human timing, using the same verified locating as revisions. A change whose location
    cannot be verified is skipped, never deleted blindly (`applied N of M edits`).
+
+### Type the clipboard (F8)
+
+Setting **13) F8 TYPES: CLIPBOARD** makes F8 (and START) type whatever is on the clipboard instead of the paste box:
+copy text anywhere, click into the target field, press **F8**. The clipboard text replaces the paste box when typing
+starts (so you can see what was typed), `[first][revised]` pairs in it work as usual, and with an empty clipboard
+nothing happens (`NO CLIP` on the overlay). Armed review edits always go first.
 
 ## Revisions: `[first][revised]`
 

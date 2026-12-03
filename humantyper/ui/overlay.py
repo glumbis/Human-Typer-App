@@ -14,7 +14,8 @@ from .widgets import TextButton
 
 W, H = 276, 120
 STATE_COLORS = {"READY": T.ICE, "TYPING": T.CYAN, "REVISING": T.VIOLET, "PAUSED": T.PINK,
-                "DONE": T.CYAN, "STOPPED": T.ERR}
+                "DONE": T.CYAN, "STOPPED": T.ERR, "REVIEW": T.LAVENDER, "EDITS": T.LAVENDER,
+                "EDITING": T.VIOLET, "ERROR": T.ERR, "NO EDITS": T.ICE, "CANCEL": T.PINK}
 
 
 class StatsOverlay(tk.Toplevel):
@@ -234,7 +235,8 @@ class StatsOverlay(tk.Toplevel):
         self._flash = (text, time.time() + secs)
 
     def refresh(self, d):
-        """d keys: state, pct, wpm, elapsed, eta, typed, total, typos, revs, active, typing, paused."""
+        """d keys: state, pct, wpm, elapsed, eta, typed, total, typos, revs, active, typing, paused,
+        hotkeys, note (a short line that replaces the counters, e.g. REVIEW progress)."""
         state = d.get("state", "READY")
         if self._flash[0] and time.time() < self._flash[1]:
             state = self._flash[0]
@@ -248,11 +250,14 @@ class StatsOverlay(tk.Toplevel):
             text=f"WPM {wpm:>3}  {fmt_time(d.get('elapsed') or 0)} / ETA {fmt_time(d.get('eta'))}")
         hint = (plat.IS_MAC and not self.can_return_focus() and state.startswith("T-"))
         hk_off = plat.IS_MAC and d.get("hotkeys") is False and state == "READY"
+        note = d.get("note")        # REVIEW progress / armed edits / clipboard mode (idle only)
         self.l_cnt.configure(
             text="click back into your target app" if hint else
                  "fn+F8 OFF: allow Input Monitoring" if hk_off else
+                 note if note else
                  f"CHR {d.get('typed', 0)}/{d.get('total', 0)}  TYPO {d.get('typos', 0)}  "
-                 f"REV {d.get('revs', '0/?')}")
+                 f"REV {d.get('revs', '0/?')}",
+            fg=T.LAVENDER if (note and not hint and not hk_off) else T.DIM)
         active = bool(d.get("active"))
         self.b_start.set_enabled(not active)
         self.b_stop.set_enabled(active)

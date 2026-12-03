@@ -52,7 +52,8 @@
     text-shadow: 0 0 18px rgba(155, 92, 255, 0.35);
     user-select: none;
   }
-  .sub { color: var(--dim); font-size: 13px; margin: 10px 0 28px; text-align: center; }
+  .sub { color: var(--dim); font-size: 13px; margin: 10px 0 28px; text-align: center;
+         background: rgba(7, 5, 26, 0.72); padding: 2px 8px; }
   .box {
     position: relative;
     width: min(680px, 100%);
@@ -88,6 +89,8 @@
     box-shadow: 0 0 34px rgba(92, 225, 255, 0.55);
   }
   .meta { color: var(--dim); font-size: 12.5px; text-align: center; margin-top: 10px; min-height: 1.5em; }
+  .new { color: var(--pink); font-size: 12.5px; text-align: center; margin-top: 4px; }
+  .new b { color: var(--ice); font-weight: 400; }
   .status { margin-top: 18px; padding-top: 12px; border-top: 1px dashed var(--line); font-size: 14px; }
   .status .pre { color: var(--dim); }
   .status .msg { color: var(--cyan); font-weight: 700; }
@@ -166,7 +169,7 @@
 <main>
   <h1 class="sr">Human Typer</h1>
   <pre id="banner" aria-hidden="true"></pre>
-  <div class="sub">// human-like keystroke engine :: <span id="ver">desktop</span> :: F8 start/stop  F9 pause //</div>
+  <div class="sub">// human-like keystroke engine :: <span id="ver">desktop</span> :: F8 start/stop  F9 pause  F10 review //</div>
 
   <section class="box" aria-label="Human Typer">
     <span class="title">[ HUMAN TYPER // types like a person ]</span>
@@ -175,20 +178,23 @@
       <li><span class="n">2)</span><span class="k">HUMAN RHYTHM + TYPOS</span><span class="dots"></span><span class="v">[WPM 10-200]</span></li>
       <li><span class="n">3)</span><span class="k">[first][revised] EDITS</span><span class="dots"></span><span class="v">[GOES BACK]</span></li>
       <li><span class="n">4)</span><span class="k">LOCAL AI WRITER</span><span class="dots"></span><span class="v pink">[OFFLINE]</span></li>
-      <li><span class="n">5)</span><span class="k">GLOBAL HOTKEYS</span><span class="dots"></span><span class="v">[F8 / F9]</span></li>
+      <li><span class="n">5)</span><span class="k">AI REVIEWS YOUR OWN TEXT</span><span class="dots"></span><span class="v pink">[F10, HANDS-FREE]</span></li>
+      <li><span class="n">6)</span><span class="k">TYPES YOUR CLIPBOARD</span><span class="dots"></span><span class="v">[COPY → F8]</span></li>
+      <li><span class="n">7)</span><span class="k">KEYBOARD GUARD</span><span class="dots"></span><span class="v">[NO STRAY KEYS]</span></li>
+      <li><span class="n">8)</span><span class="k">GLOBAL HOTKEYS</span><span class="dots"></span><span class="v">[F8 / F9 / F10]</span></li>
     </ul>
 
     <div class="pick" id="pick" hidden>
       <div class="row">
-        <label class="lbl" for="sel-ver"><span class="n">6)</span> VERSION <span class="dots"></span></label>
+        <label class="lbl" for="sel-ver"><span class="n">9)</span> VERSION <span class="dots"></span></label>
         <select id="sel-ver" aria-label="Version"></select>
       </div>
       <div class="row build-row" id="build-row">
-        <span class="lbl"><span class="n">7)</span> YOUR COMPUTER <span class="dots"></span></span>
+        <span class="lbl"><span class="n">10)</span> YOUR COMPUTER <span class="dots"></span></span>
         <span class="opts" id="builds" role="radiogroup" aria-label="Your computer"></span>
       </div>
       <div class="hint" id="hint"></div>
-      <div class="whichmac">Which Mac do I have? Click the <b>Apple menu</b> (top-left) → <b>About This Mac</b>.
+      <div class="whichmac" id="whichmac" hidden>Which Mac do I have? Click the <b>Apple menu</b> (top-left) → <b>About This Mac</b>.
         If it says <b>Chip: Apple M1/M2/M3/M4…</b> pick <b>MAC M1/M2/M3/M4</b>. If it says
         <b>Processor: … Intel …</b> pick <b>MAC INTEL</b>.</div>
     </div>
@@ -196,6 +202,7 @@
     <div class="dl-wrap">
       <a class="dl" id="dl" href="https://github.com/glumbis/Human-Typer-App/releases/latest">[ &darr; DOWNLOAD ]</a>
       <div class="meta" id="meta">loading releases from GitHub…</div>
+      <div class="new" id="new" hidden></div>
     </div>
 
     <div class="macsteps" id="macsteps" hidden>
@@ -245,7 +252,8 @@
       <ol start="14">
         <li>Paste your text into Human Typer (or press <b>✦ AI WRITE</b> to have it written for you).</li>
         <li>Click into the place you want it typed, like a Google Doc, Pages or a website text box.</li>
-        <li>Press <b>fn + F8</b> to start or stop, and <b>fn + F9</b> to pause.
+        <li>Press <b>fn + F8</b> to start or stop, and <b>fn + F9</b> to pause. Wrote something yourself? Press
+          <b>fn + F10</b> in it: the AI improves it, and <b>fn + F10</b> again types the changes in.
           <small>On Mac laptops the F-keys control brightness and volume unless you hold <b>fn</b>. To use plain
           F8/F9: System Settings → <b>Keyboard</b> → <b>Keyboard Shortcuts…</b> → <b>Function Keys</b> → turn on
           <b>“Use F1, F2, etc. keys as standard function keys”</b>.</small></li>
@@ -307,7 +315,8 @@
       name: "Mac with an Intel chip" }
   ];
   var hintEl = document.getElementById("hint"), macsteps = document.getElementById("macsteps"),
-      buildRow = document.getElementById("build-row");
+      buildRow = document.getElementById("build-row"), whichmac = document.getElementById("whichmac"),
+      newEl = document.getElementById("new");
 
   var ua = (navigator.userAgent || "") + " " + (navigator.platform || "");
   var OS = /Android|iPhone|iPad|iPod/i.test(ua) ? "other" : /Win/i.test(ua) ? "windows" : /Mac/i.test(ua) ? "mac" : "other";
@@ -349,16 +358,29 @@
     });
     ver.textContent = cur.tag_name;
     var sug = wanted && asset(cur, build(wanted)) ? build(wanted) : null;
+    // a just-published release gets its Mac builds a few minutes later: say so instead of a dead button
+    var missing = wanted && !sug ? build(wanted) : null,
+        older = missing && releases.filter(function (r) { return asset(r, missing); })[0];
     hintEl.innerHTML = curBuild ? "" : sug ? "&uarr; pick one. This looks like a <b>" + sug.name + "</b>."
-                                           : "&uarr; pick the computer you will install it on.";
+      : missing && older ? "The <b>" + missing.name + "</b> build of " + cur.tag_name + " is still being made " +
+                           "(a few minutes after a release). Check back soon, or choose <b>" + older.tag_name +
+                           "</b> under VERSION."
+      : "&uarr; pick the computer you will install it on.";
     var b = curBuild && build(curBuild), a = b && asset(cur, b);
     macsteps.hidden = !(b && b.os === "mac");
+    whichmac.hidden = !(b ? b.os === "mac" : OS === "mac" || OS === "other");
+    var title = String(cur.name || "").split(/\s[—–-]\s/).slice(1).join(" — ");
+    newEl.hidden = !title;
+    newEl.innerHTML = title ? "NEW IN " + cur.tag_name + ": <b></b>" : "";
+    if (title) newEl.querySelector("b").textContent = title;
     if (!b) {     // nothing chosen yet: the button only asks for a choice
       dl.removeAttribute("href");
       dl.classList.add("off");
       dl.innerHTML = "[ &darr; CHOOSE YOUR COMPUTER ABOVE ]";
       var oses = BUILDS.filter(function (x) { return asset(cur, x); }).map(function (x) { return x.os; });
-      meta.textContent = cur.tag_name + " · " + (oses.indexOf("mac") >= 0 ? "Windows and macOS" : "Windows only");
+      var hasW = oses.indexOf("windows") >= 0, hasM = oses.indexOf("mac") >= 0;
+      meta.textContent = cur.tag_name + " · " + (hasW && hasM ? "Windows and macOS" : hasM ? "macOS only so far"
+                                                                                           : "Windows only so far");
       note.innerHTML = NOTE_WIN;
       status.textContent = "WAITING — choose your computer";
       return;
